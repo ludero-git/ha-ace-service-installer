@@ -189,9 +189,13 @@ async function refreshStatus() {
 async function refreshLogs() {
     try {
         const data = await apiRequest('GET', 'logs?lines=200');
-        const atBottom = logs.scrollTop + logs.clientHeight >= logs.scrollHeight - 24;
+        const text = (data.lines || []).join('\n') || 'No logs yet...';
+        if (logsText.textContent === text) {
+            return;
+        }
 
-        logsText.textContent = (data.lines || []).join('\n') || 'No logs yet...';
+        const atBottom = logs.scrollTop + logs.clientHeight >= logs.scrollHeight - 24;
+        logsText.textContent = text;
 
         // Restore bottom position.
         if (atBottom) {
@@ -369,6 +373,9 @@ document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
 logsButton.addEventListener('click', () => {
     const isHidden = logsSection.classList.toggle('hidden');
     logsButtonText.textContent = isHidden ? 'Show logs' : 'Hide logs';
+    if (!isHidden) {
+        refreshLogs();
+    }
     requestAnimationFrame(fitDisplay);
 });
 
@@ -474,20 +481,21 @@ window.addEventListener('resize', fitDisplay);
 
 fitDisplay();
 connectVnc();
-refreshStatus();
-refreshLogs();
-
 async function pollStatus() {
     while (true) {
-        await refreshStatus();
+        if (!document.hidden) {
+            await refreshStatus();
+        }
         await new Promise(resolve => setTimeout(resolve, 900));
     }
 }
 
 async function pollLogs() {
     while (true) {
-        await refreshLogs();
-        await new Promise(resolve => setTimeout(resolve, 1000));
+        if (!document.hidden && !logsSection.classList.contains('hidden')) {
+            await refreshLogs();
+        }
+        await new Promise(resolve => setTimeout(resolve, 2000));
     }
 }
 
