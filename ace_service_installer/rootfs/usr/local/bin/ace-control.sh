@@ -63,8 +63,10 @@ session_watch() {
   local target_desktop=0
   local auto_maximize="$ACE_AUTO_MAXIMIZE"
   local show_desktop=false
-  local main_id=""
-  local current windows id desktop x y width height host title state
+  local main_id="" last_resize=""
+  local current windows id desktop x y width height host title
+  local properties workarea extents resize wx wy ww wh l r t b
+  local geometry_pattern='^-?[0-9]+ -?[0-9]+( [0-9]+){6}$'
 
   if [ "$ACE_DISPLAY_MODE" = desktop ]; then
     show_desktop=true
@@ -79,9 +81,15 @@ session_watch() {
 
     windows="$(wmctrl -lG 2>/dev/null || true)"
 
-    if [ -n "$main_id" ] &&
-       ! awk -v id="$main_id" '$1 == id {found=1} END {exit !found}' <<< "$windows"; then
-      main_id=""
+    if [ -n "$main_id" ]; then
+      read -r id desktop x y width height host title < <(
+        awk -v id="$main_id" '$1 == id {print; exit}' <<< "$windows"
+      ) || true
+
+      if [ -z "$id" ]; then
+        main_id=""
+        last_resize=""
+      fi
     fi
 
     if [ -z "$main_id" ]; then
@@ -97,40 +105,43 @@ session_watch() {
 
     [ -n "$main_id" ] || continue
 
-    read -r id desktop x y width height host title < <(
-      awk -v id="$main_id" '$1 == id {print; exit}' <<< "$windows"
-    )
-    [ -n "$id" ] || continue
-
     if [ "$desktop" != "-1" ] && [ "$desktop" != "$target_desktop" ]; then
       wmctrl -ir "$id" -t "$target_desktop" >/dev/null 2>&1 || true
     fi
 
-    state="$(xprop -id "$id" _NET_WM_STATE 2>/dev/null || true)"
-
-    if [ "$show_desktop" = false ] &&
-       [[ "$state" == *"_NET_WM_STATE_HIDDEN"* ]]; then
-      wmctrl -ir "$id" -b remove,hidden >/dev/null 2>&1 || true
-      wmctrl -ia "$id" >/dev/null 2>&1 || true
+    if [ "$show_desktop" = false ] || [ "$auto_maximize" = true ]; then
+      properties="$(xprop -id "$id" _NET_WM_STATE _NET_FRAME_EXTENTS 2>/dev/null || true)"
     fi
 
-    if [ "$auto_maximize" = true ]; then
-      read -r wx wy ww wh < <(
-        xprop -root _NET_WORKAREA |
-          grep -o '[0-9]\+, [0-9]\+, [0-9]\+, [0-9]\+' |
-          head -1 |
-          tr -d ','
-      )
+    if [ "$show_desktop" = false ] &&
+       [[ "$properties" == *"_NET_WM_STATE_HIDDEN"* ]]; then
+      wmctrl -ir "$id" -b remove,hidden >/dev/null 2>&1 || true
+      wmctrl -ia "$id" >/dev/null 2>&1 || true
+      last_resize=""
+    fi
 
-      read -r l r t b < <(
-        xprop -id "$id" _NET_FRAME_EXTENTS |
-          sed 's/.*= //; s/,//g'
-      )
+    if [ "$auto_maximize" != true ]; then
+      continue
+    fi
 
-      wmctrl \
-        -ir "$id" \
-        -e "0,$((wx+l)),$((wy+t)),$((ww-l-r)),$((wh-t-b))" \
-        >/dev/null 2>&1 || true
+    workarea="$(xprop -root _NET_WORKAREA 2>/dev/null || true)"
+    workarea="${workarea#* = }"
+    read -r wx wy ww wh _ <<< "${workarea//,/}"
+
+    extents="$(sed -n 's/^_NET_FRAME_EXTENTS(CARDINAL) = //p' <<< "$properties")"
+    read -r l r t b <<< "${extents//,/}"
+
+    [[ "$wx $wy $ww $wh $l $r $t $b" =~ $geometry_pattern ]] || continue
+
+    resize="0,$((wx+l)),$((wy+t)),$((ww-l-r)),$((wh-t-b))"
+    # wmctrl reports client geometry, while the resize request uses frame
+    # coordinates. Compare successive observations to avoid resending the
+    # same request to an unchanged window.
+    if [ "$last_resize" = "$x $y $width $height $resize" ]; then
+      continue
+    fi
+    if wmctrl -ir "$id" -e "$resize" >/dev/null 2>&1; then
+      last_resize="$x $y $width $height $resize"
     fi
   done
 }

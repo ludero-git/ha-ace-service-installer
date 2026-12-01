@@ -150,6 +150,23 @@ case "$TARGETARCH" in
     ;;
 esac
 
+echo "==> Stripping debug information from Wine's Windows binaries"
+
+apt-get install -y --no-install-recommends llvm-19
+
+# Strip only the packaged Wine binaries, before wineboot copies them
+# into the prefix. Keep the Microsoft .NET files and native images intact.
+shopt -s nullglob
+wine_pe_dirs=(/usr/lib/wine/*-windows /usr/lib/*-linux-gnu/wine/*-windows)
+test "${#wine_pe_dirs[@]}" -gt 0
+find "${wine_pe_dirs[@]}" -type f \
+  \( -name '*.dll' -o -name '*.exe' -o -name '*.drv' -o -name '*.sys' -o \
+     -name '*.cpl' -o -name '*.ocx' -o -name '*.acm' -o -name '*.ax' -o \
+     -name '*.ds' \) \
+  -exec llvm-strip-19 --strip-debug {} +
+
+apt-get purge -y --auto-remove llvm-19
+
 echo "==> Removing any Mesa/LLVM payload introduced by Wine"
 
 strip_package_payload()
