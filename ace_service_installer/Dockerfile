@@ -28,7 +28,7 @@ rm -rf \
 echo "==> noVNC assets ready"
 EOF
 
-FROM ${BUILD_FROM} AS os-base
+FROM ${BUILD_FROM} AS wine-base
 
 ENV DEBIAN_FRONTEND=noninteractive
 ARG TARGETARCH
@@ -70,51 +70,9 @@ apt-get install -y --no-install-recommends \
   x11vnc \
   xvfb
 
-echo "==> Removing unused Mesa/LLVM graphics payload"
-
-strip_package_payload()
-{
-  package="$1"
-
-  dpkg-query -L "$package" 2>/dev/null |
-    while IFS= read -r path; do
-      if [ -f "$path" ] || [ -L "$path" ]; then
-        rm -f "$path"
-      fi
-    done
-}
-
-dpkg-query -W -f='${binary:Package}\n' 2>/dev/null |
-  grep -E '^(mesa-|lib[^ ]*mesa[^ ]*|libgbm1|libllvm[0-9]+|libz3-[0-9]+)(:.*)?$' |
-  while IFS= read -r package; do
-    echo "    stripping $package"
-    strip_package_payload "$package"
-  done
-
-ldconfig
-
-rm -rf \
-  /var/lib/apt/lists/* \
-  /var/cache/apt/* \
-  /usr/share/doc/* \
-  /usr/share/man/* \
-  /usr/share/info/* \
-  /tmp/* \
-  /var/tmp/*
-
-echo "==> Base OS packages ready"
-EOF
-
-FROM os-base AS wine-base
-
-ARG TARGETARCH
-
-RUN /bin/bash <<'EOF'
-set -eu
-
+# Keep the graphics libraries installed until the stripping tool has run.
+# Removing them in this same layer also keeps their payload out of the image.
 echo "==> Installing Wine runtime for $TARGETARCH"
-
-apt-get update
 
 case "$TARGETARCH" in
   amd64)
@@ -141,6 +99,7 @@ case "$TARGETARCH" in
 
     apt-get install -y --no-install-recommends ./hangover*.deb
 
+    cd /
     rm -rf /tmp/hangover-install
     ;;
 
@@ -167,7 +126,7 @@ find "${wine_pe_dirs[@]}" -type f \
 
 apt-get purge -y --auto-remove llvm-19
 
-echo "==> Removing any Mesa/LLVM payload introduced by Wine"
+echo "==> Removing unused Mesa/LLVM graphics payload"
 
 strip_package_payload()
 {
